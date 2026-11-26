@@ -1,0 +1,38 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>City Bus Breakdown Tracker</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/static/style.css"></head><body>
+<header><h1>🚌 City Bus Breakdown Tracker</h1><a href="/handler">🔒 Handler site →</a></header><main>
+<section class="hero"><h1>When a bus breaks down, help should already be on the way.</h1><p>Report a breakdown in seconds. We validate it, classify it and dispatch the nearest available recovery vehicle, then watch the clock so no bus is left waiting.</p><a class="btn" href="#form">🚌 Report a breakdown</a></section>
+<div class="grid f"><div class="card c1"><div class="ic">🔎</div><h2>Strict validation</h2><p class="mu">A DFA and an equivalent regex check every bus ID.</p></div><div class="card c2"><div class="ic">🏷️</div><h2>Five categories</h2><p class="mu">Mechanical, Tyre, Accident, Fuel or Electrical.</p></div><div class="card c3"><div class="ic">🗺️</div><h2>Smart dispatch</h2><p class="mu">Nearest of 5 depots with overflow and priority override.</p></div><div class="card c4"><div class="ic">⏱️</div><h2>30-minute watch</h2><p class="mu">Late vehicles alert the handler; traffic triggers a backup route.</p></div></div>
+<div class="grid" id="form" style="margin-top:14px"><div class="card"><h2>Report a breakdown</h2>
+<label>Bus / route ID (BUS####-ROUTE<i>A</i>##)</label><input id="id" placeholder="BUS1001-ROUTEA12" oninput="live()"><div id="live" class="mu"></div>
+<label>Driver ID</label><input id="drv" placeholder="e.g. DRV-101 (leave blank to use the bus's registered driver)" maxlength="7" oninput="this.value=this.value.toUpperCase()">
+<label>Breakdown location</label><input id="loc" placeholder="e.g. Silk Board flyover, near bus stop 14">
+<label>Reporter name (letters only)</label><input id="rep" placeholder="e.g. Ravi Kumar" oninput="nm(this)">
+<label>Breakdown code (optional)</label><select id="code"><option value="">None — detect from description</option><option value="ACC">ACC — Accident / collision</option><option value="TYR">TYR — Tyre puncture / burst</option><option value="MEC">MEC — Mechanical (engine, brakes, gearbox)</option><option value="FUL">FUL — Fuel (out of fuel / diesel)</option><option value="ELE">ELE — Electrical (battery, wiring, lights)</option></select>
+<label>Description</label><textarea id="desc" rows="3" placeholder="e.g. Front tyre puncture"></textarea>
+<label>Urgency level</label><div class="urg" id="urg"></div>
+<button class="p" style="margin-top:12px" onclick="send()">Submit report</button></div>
+<div class="card"><h2>Result &amp; dispatch route</h2><div id="res" class="mu">Category, urgency, driver, location and the dispatch route appear here.</div></div></div>
+<div class="grid" id="counts"></div>
+<div class="card"><h2>Track a report</h2><div class="row"><input id="tid" placeholder="CBT-0001" style="max-width:240px"><button class="p" onclick="track()">Search</button></div><div id="trk"></div></div>
+<div class="card scroll"><h2>Recent reports</h2><table id="tbl"></table></div></main>
+<script>
+const $=s=>document.getElementById(s),E=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const UC={Low:'#3fa66b',Normal:'#4a8de0',High:'#e0952a',Critical:'#d9483b'};let U='Normal';
+const ub=p=>p?`<span class="badge" style="background:${UC[p]}33;color:${UC[p]};border:1px solid ${UC[p]}">${p}</span>`:'-';
+function drawU(){$('urg').innerHTML=Object.keys(UC).map(u=>`<button type="button" class="${u===U?'sel':''}" style="--uc:${UC[u]}" onclick="U='${u}';drawU()">${u}</button>`).join('')}drawU();
+const nm=el=>{el.value=el.value.replace(/[^A-Za-z ]/g,'').replace(/ {2,}/g,' ')};
+async function live(){const s=$('id').value;if(!s){$('live').innerHTML='';return}const d=await (await fetch('/api/validate?id='+encodeURIComponent(s))).json();
+$('live').innerHTML=`<span class="${d.dfa?'ok':'bad'}">${d.dfa?'✔ valid':'✘ '+E(d.msg)}</span> · DFA ${d.dfa?'accept':'reject'} / Regex ${d.regex?'accept':'reject'}<br>${d.trace.join('→')}`}
+function svg(r){const v=r.vehicles.filter(x=>x.active),p=v[0],b=v[1];if(!p)return'';const t=(n,y)=>`<text x="40" y="${y}" font-size="11" text-anchor="middle" fill="currentColor">${n.split(' ')[0]}</text>`;
+return `<svg viewBox="0 0 360 ${b?125:70}" width="100%"><line x1="40" y1="30" x2="318" y2="30" stroke="${UC.Normal}" stroke-width="4" stroke-linecap="round"/>${b?`<path d="M40 95 Q180 80 318 30" fill="none" stroke="${UC.High}" stroke-width="4" stroke-dasharray="8 6"/><circle cx="40" cy="95" r="9" fill="${UC.High}"/>${t(b.depot,120)}<text x="200" y="88" font-size="11" fill="currentColor">Backup · ${b.km} km · ETA ${b.eta} min</text>`:''}<circle cx="40" cy="30" r="9" fill="${UC.Normal}"/>${t(p.depot,56)}<text x="320" y="38" font-size="22" text-anchor="middle">📍</text><text x="180" y="20" font-size="11" text-anchor="middle" fill="currentColor">${p.km} km · ETA ${p.eta} min</text></svg>`}
+function show(r){if(r.status==='Rejected')return `<p class="bad"><b>${r.id} rejected</b></p><ul>${r.errors.map(e=>`<li>${E(e)}</li>`).join('')}</ul>`;
+return `<div style="border-left:5px solid ${UC[r.priority]};padding-left:10px"><p><b>${r.id}</b> <span class="badge">${r.status}</span> ${ub(r.priority)}</p><p>Category <b>${r.cat||'Unclassified'}</b> · Zone <b>${r.zone||'Unknown'}</b></p><p>🚌 ${E(r.full)} · 👤 Driver <b>${E(r.driver_id||'-')}</b><br>📍 ${E(r.loc||'-')}</p><p>Handler: <b>${E(r.handler)}</b></p>${r.vehicles.some(v=>v.active)?`<div class="card" style="margin:6px 0;background:var(--c1)"><b>🧭 Dispatch route</b>${svg(r)}<div class="mu">${r.vehicles.filter(v=>v.active).map(v=>E(v.depot)+' via '+E(v.path)).join(' + ')}</div></div>`:''}${r.note?`<p class="warn">${E(r.note)}</p>`:''}<ul class="log">${r.log.map(l=>`<li>${E(l)}</li>`).join('')}</ul></div>`}
+async function send(){const n=$('rep').value.trim();if(!/^[A-Za-z]+( [A-Za-z]+)*$/.test(n)){$('res').innerHTML='<p class="bad">Reporter name must contain letters only.</p>';return}
+if(!$('loc').value.trim()){$('res').innerHTML='<p class="bad">Breakdown location is required.</p>';return}
+const r=await (await fetch('/api/reports',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:$('id').value,reporter:n,loc:$('loc').value,driver_id:$('drv').value,code:$('code').value,desc:$('desc').value,urgency:U})})).json();$('res').innerHTML=show(r);load()}
+async function track(){const r=await fetch('/api/reports/'+$('tid').value.trim());$('trk').innerHTML=r.ok?show(await r.json()):'<p class="bad">Not found</p>'}
+async function load(){const d=await (await fetch('/api/reports')).json(),c=d.counts;
+$('counts').innerHTML=[['Total',c.total],['Pending',c.pending],['Assigned / in progress',c.assigned],['Resolved',c.resolved]].map(([a,b])=>`<div class="card"><div class="mu">${a}</div><h2>${b}</h2></div>`).join('');
+$('tbl').innerHTML='<tr><th>ID</th><th>Bus</th><th>Category</th><th>Urgency</th><th>Zone</th><th>Status</th></tr>'+d.reports.slice(0,25).map(r=>`<tr><td>${r.id}</td><td>${E(r.full)}</td><td>${r.cat||'-'}</td><td>${ub(r.priority)}</td><td>${r.zone||'-'}</td><td>${r.status}</td></tr>`).join('')}
+load();setInterval(load,5000);
+</script></body></html>
